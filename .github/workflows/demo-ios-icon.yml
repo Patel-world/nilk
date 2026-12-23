@@ -1,0 +1,47 @@
+# Demo only, never part of a pull request: the iOS icon on a simulator.
+name: demo iOS icon
+on:
+  push:
+    branches: [demo-ios-icon]
+jobs:
+  demo:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - run: brew install xcodegen
+      - name: Build an app with icons
+        run: |
+          cargo run -q -p cargo-nilk -- nilk new "$RUNNER_TEMP/boat" --nilk-path .
+          mkdir -p "$RUNNER_TEMP/boat/assets"
+          cp demo/*.png "$RUNNER_TEMP/boat/assets/"
+          cd "$RUNNER_TEMP/boat"
+          perl -pi -e 's|^\[app\]$|[app]\nicon = "assets/icon.png"|' Nilk.toml
+          printf '\n[ios.icon]\ndark = "assets/dark.png"\ntinted = "assets/tinted.png"\n' >> Nilk.toml
+          cat Nilk.toml
+          cargo run -q --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -p cargo-nilk -- nilk build ios
+          cd target/nilk/boat/ios
+          xcodebuild -project Boat.xcodeproj -scheme Boat -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" build > "$RUNNER_TEMP/xcodebuild.log" || { tail -60 "$RUNNER_TEMP/xcodebuild.log"; exit 1; }
+          grep -iE "warning:.*(icon|asset)" "$RUNNER_TEMP/xcodebuild.log" || echo "no asset warnings"
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Boat.app"
+          xcrun assetutil --info "$APP/Assets.car" | grep -E '"(Name|Appearance|PixelWidth|RenditionName)"' || true
+      - name: Screenshot the home screen
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[67]" | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Boat.app"
+          mkdir shots
+          sleep 30
+          xcrun simctl io "$UDID" screenshot shots/light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 10
+          xcrun simctl io "$UDID" screenshot shots/dark.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
