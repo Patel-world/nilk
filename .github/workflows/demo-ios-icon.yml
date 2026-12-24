@@ -5,7 +5,7 @@ on:
     branches: [demo-ios-icon]
 jobs:
   demo:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
@@ -29,3 +29,32 @@ jobs:
           grep -iE "warning:.*(icon|asset)" "$RUNNER_TEMP/xcodebuild.log" || echo "no asset warnings"
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Boat.app"
           xcrun assetutil --info "$APP/Assets.car" | grep -E '"(Name|Appearance|PixelWidth|RenditionName)"' || true
+      - name: Unsigned .ipa to sideload onto an iPhone
+        run: |
+          cd "$RUNNER_TEMP/boat/target/nilk/boat/ios"
+          xcodebuild -project Boat.xcodeproj -scheme Boat -configuration Debug \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dev" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/device.log" || { tail -60 "$RUNNER_TEMP/device.log"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/dev/Build/Products/Debug-iphoneos/Boat.app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa" && zip -qr Boat.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: ${{ runner.temp }}/ipa/Boat.ipa
+      - name: Screenshot the home screen
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[67]" | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Boat.app"
+          mkdir shots
+          sleep 30
+          xcrun simctl io "$UDID" screenshot shots/light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 10
+          xcrun simctl io "$UDID" screenshot shots/dark.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
