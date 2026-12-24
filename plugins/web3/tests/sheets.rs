@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nilk::EventKind;
 use nilk::prelude::*;
 use nilk_test::TestApp;
-use nilk_web3::mock::MockWallet;
+use nilk_web3::mock::{MockWallet, Reply};
 use nilk_web3::{
     Amount, ChainId, Checks, Simulation, TxAction, TxConfirmSheet, TxSummary, Wallet, WalletOption,
     WalletSheet, provide_wallet,
@@ -99,6 +99,44 @@ fn wallet_sheet_shows_loading_and_empty_states() {
     let mut app = TestApp::with(|| WalletSheet::new().on_select(|_| {}).on_close(|_| {}).into());
     app.settle();
     assert!(app.tree().contains("No wallet found"), "{}", app.tree());
+}
+
+#[test]
+fn wallet_sheet_shows_a_connect_error_and_allows_a_retry() {
+    let (mock, wallet) = mock_wallet();
+    mock.connect_reply(Reply::Reject);
+    let closed = Rc::new(Cell::new(false));
+    let w = wallet.clone();
+    let c = closed.clone();
+    let mut app = TestApp::with(move || {
+        provide_wallet(w.clone());
+        let c = c.clone();
+        WalletSheet::new()
+            .wallets(options())
+            .on_select(|_| {})
+            .on_close(move |_| c.set(true))
+            .into()
+    });
+
+    tap_text(&mut app, "MetaMask");
+    app.settle();
+    assert!(
+        app.tree().contains("rejected in the wallet"),
+        "{}",
+        app.tree()
+    );
+    assert!(wallet.session().is_none());
+    assert!(!closed.get(), "stays open after an error");
+
+    tap_text(&mut app, "MetaMask");
+    app.settle();
+    assert!(
+        !app.tree().contains("rejected in the wallet"),
+        "{}",
+        app.tree()
+    );
+    assert!(wallet.session().is_some());
+    assert!(closed.get(), "closes once the retry connects");
 }
 
 #[component]
