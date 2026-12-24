@@ -1,0 +1,63 @@
+# Demo only, never part of a pull request: the iOS icon on a simulator,
+# and an unsigned .ipa to sideload onto an iPhone.
+workflows:
+  demo-ios-icon:
+    name: demo iOS icon
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+    scripts:
+      - name: Tools
+        script: |
+          set -e
+          command -v rustup || curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
+          command -v xcodegen || brew install xcodegen
+      - name: Build an app with icons
+        script: |
+          set -e
+          APPDIR="$HOME/boat"
+          cargo run -q -p cargo-nilk -- nilk new "$APPDIR" --nilk-path .
+          mkdir -p "$APPDIR/assets"
+          cp demo/*.png "$APPDIR/assets/"
+          cd "$APPDIR"
+          perl -pi -e 's|^\[app\]$|[app]\nicon = "assets/icon.png"|' Nilk.toml
+          printf '\n[ios.icon]\ndark = "assets/dark.png"\ntinted = "assets/tinted.png"\n' >> Nilk.toml
+          cat Nilk.toml
+          cargo run -q --manifest-path "$CM_BUILD_DIR/Cargo.toml" -p cargo-nilk -- nilk build ios
+      - name: Simulator build and icon catalog
+        script: |
+          set -e
+          mkdir -p "$CM_BUILD_DIR/out"
+          cd "$HOME/boat/target/nilk/boat/ios"
+          xcodebuild -project Boat.xcodeproj -scheme Boat -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$HOME/dd" build > "$CM_BUILD_DIR/out/simulator.log" || { tail -60 "$CM_BUILD_DIR/out/simulator.log"; exit 1; }
+          grep -iE "warning:.*(icon|asset)" "$CM_BUILD_DIR/out/simulator.log" || echo "no asset warnings"
+          xcrun assetutil --info "$HOME/dd/Build/Products/Debug-iphonesimulator/Boat.app/Assets.car" \
+            | tee "$CM_BUILD_DIR/out/assets.json" | grep -E '"(Name|Appearance|PixelWidth|RenditionName)"'
+      - name: Unsigned ipa
+        script: |
+          set -e
+          cd "$HOME/boat/target/nilk/boat/ios"
+          xcodebuild -project Boat.xcodeproj -scheme Boat -configuration Debug \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$HOME/dev" CODE_SIGNING_ALLOWED=NO build > "$CM_BUILD_DIR/out/device.log" || { tail -60 "$CM_BUILD_DIR/out/device.log"; exit 1; }
+          mkdir -p "$HOME/ipa/Payload"
+          cp -R "$HOME/dev/Build/Products/Debug-iphoneos/Boat.app" "$HOME/ipa/Payload/"
+          cd "$HOME/ipa" && zip -qr "$CM_BUILD_DIR/out/Boat.ipa" Payload
+      - name: Screenshot the home screen
+        script: |
+          set -e
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone [0-9]+" | tail -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$HOME/dd/Build/Products/Debug-iphonesimulator/Boat.app"
+          sleep 30
+          xcrun simctl io "$UDID" screenshot "$CM_BUILD_DIR/out/light.png"
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 10
+          xcrun simctl io "$UDID" screenshot "$CM_BUILD_DIR/out/dark.png"
+    artifacts:
+      - out/*
