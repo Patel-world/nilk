@@ -11,7 +11,7 @@ on:
       - examples/notes/**
       - scripts/android-smoke.py
   push:
-    branches: [main]
+    branches: [demo-android-smoke]
 
 permissions:
   contents: read
@@ -25,9 +25,13 @@ env:
 
 jobs:
   smoke:
-    name: Android (examples/notes on an emulator)
+    name: ${{ matrix.fault }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, rust-panic, kotlin-exception, crash]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -38,6 +42,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Break it
+        run: |
+          case ${{ matrix.fault }} in
+            rust-panic) sed -i 's/let save = move |_| {/&\n        if count_smoke() { panic!("smoke"); }/' examples/notes/src/lib.rs; echo 'fn count_smoke() -> bool { true }' >> examples/notes/src/lib.rs ;;
+            kotlin-exception) sed -i 's/fun setProp(view: View, name: String, type: Int, s: String?, i: Long, b: Boolean) {/&\n        if (name == "enabled" || name == "value") throw IllegalStateException("smoke")/' crates/nilk-android/runtime/NilkWidgets.kt ;;
+            crash) sed -i 's/    yield "saved"/    shell("am", "crash", APP); time.sleep(2)\n&/' scripts/android-smoke.py ;;
+          esac
+          git diff --stat
       - name: Build the app
         run: cargo run -q -p cargo-nilk -- nilk build android --app examples/notes --abi x86_64
       # Without KVM the emulator is too slow to use.
@@ -57,6 +69,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-smoke
+          name: android-smoke-${{ matrix.fault }}
           path: target/android-smoke
           if-no-files-found: ignore
