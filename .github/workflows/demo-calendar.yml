@@ -38,6 +38,7 @@ jobs:
           arch: x86_64
           target: ${{ matrix.target }}
           disable-animations: true
+          profile: pixel_6
           script: python3 demo/drive.py target/nilk/nilk-plugins-demo/android/app/build/outputs/apk/debug/app-debug.apk
       - name: Keep the log and the screenshots
         if: always()
